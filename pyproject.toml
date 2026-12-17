@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "relaptop"
+# Version is read dynamically from src/relaptop/_version.py (single source of truth).
+# Scheme: 1.YYYYmmdd.1HHmmss. See [tool.hatch.version] below.
+dynamic = ["version"]
+description = "Turn a MacBook Air (2014) into a macOS + Ubuntu 24.04 dual-boot machine over SSH, and switch between them remotely."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Yuan-Yi Chang", email = "changyy.csie@gmail.com" }]
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["macbook-air", "ubuntu", "dual-boot", "autoinstall", "ssh", "legacy-hardware", "bcm4360", "refurbish"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: System Administrators",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: System :: Installation/Setup",
+  "Topic :: System :: Systems Administration",
+]
+
+[project.urls]
+Homepage = "https://github.com/changyy/py-relaptop"
+Repository = "https://github.com/changyy/py-relaptop"
+Changelog = "https://github.com/changyy/py-relaptop/blob/main/CHANGELOG.md"
+Issues = "https://github.com/changyy/py-relaptop/issues"
+
+[project.scripts]
+relaptop = "relaptop.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-cov>=5", "pyyaml>=6", "jsonschema>=4"]
+
+[tool.hatch.version]
+path = "src/relaptop/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/relaptop"]
+
+[tool.uv]
+# `uvx --from <this folder>` rebuilds when any source file changes, not only pyproject.toml.
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.sh" }]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+
+[tool.coverage.run]
+source = ["relaptop"]
+
+[tool.coverage.report]
+show_missing = true
