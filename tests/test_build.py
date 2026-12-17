@@ -43,10 +43,20 @@ def test_sizes_are_placeholders_early_sh_can_replace():
 def test_netplan_with_tricky_wifi_values():
     text = B.netplan_yaml(make_config(), 'Cafe "Free" Wi-Fi', "a:b #c 'd'")
     doc = yaml.safe_load(text)
-    ap = doc["network"]["wifis"]["wlp3s0"]
+    ap = doc["network"]["wifis"][B.WIFI_IFACE_PLACEHOLDER]       # wifi_iface = "auto": late.sh fills it in
     assert ap["dhcp-identifier"] == "mac"
     assert ap["access-points"] == {'Cafe "Free" Wi-Fi': {"password": "a:b #c 'd'"}}
     assert "match" not in ap
+
+
+def test_netplan_with_a_fixed_interface():
+    doc = yaml.safe_load(B.netplan_yaml(make_config(hardware__wifi_iface="wlp2s0"), "ap", "pw"))
+    assert list(doc["network"]["wifis"]) == ["wlp2s0"]
+
+
+def test_late_sh_replaces_the_placeholder():
+    late = (Path(B.__file__).parent / "remote" / "installer" / "late.sh").read_text()
+    assert B.WIFI_IFACE_PLACEHOLDER in late
 
 
 @pytest.mark.skipif(not shutil.which("openssl"), reason="needs openssl")

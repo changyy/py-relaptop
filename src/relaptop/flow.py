@@ -254,11 +254,11 @@ def reset_ubuntu(wd: Workdir, cfg: Config, assume_yes: bool) -> int:
     return 0
 
 
-def sudo(wd: Workdir, cfg: Config, action: str) -> int:
+def sudo(wd: Workdir, cfg: Config, op: str) -> int:
     r = current(wd, cfg)
     if r is None:
         raise FlowError("the Mac does not answer")
-    if action == "disable":
+    if op == "disable":
         print(f"    relaptop needs passwordless sudo; `relaptop access` (macOS) turns it on again.")
         r.run("sudo -n rm -f /etc/sudoers.d/relaptop", check=False)
     cp = r.run("sudo -k; sudo -n true", check=False, capture=True)

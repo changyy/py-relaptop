@@ -127,14 +127,21 @@ autoinstall:
 """
 
 
+WIFI_IFACE_PLACEHOLDER = "RELAPTOP_WIFI_IFACE"
+
+
 def netplan_yaml(cfg: Config, ssid: str, psk: str) -> str:
-    """Wi-Fi for the new system. networkd cannot use `match:` for Wi-Fi, so the interface is named."""
+    """Wi-Fi for the new system. networkd cannot use `match:` for Wi-Fi, so the interface is named.
+
+    With wifi_iface = "auto", late.sh replaces the placeholder with the name it finds in /sys (wlp3s0 on the MBA 2014).
+    """
     j = json.dumps
-    return f"""# Written by relaptop: BCM4360 (wl driver) Wi-Fi
+    iface = WIFI_IFACE_PLACEHOLDER if cfg.hardware.wifi_iface == "auto" else cfg.hardware.wifi_iface
+    return f"""# Written by relaptop: Broadcom Wi-Fi (wl driver)
 network:
   version: 2
   wifis:
-    {cfg.hardware.wifi_iface}:
+    {iface}:
       dhcp4: true
       # Identify by MAC address, like macOS (networkd defaults to a DUID): a router reservation by MAC
       # then gives macOS and Ubuntu the same address.

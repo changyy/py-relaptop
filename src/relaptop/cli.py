@@ -6,7 +6,7 @@ import argparse
 import sys
 
 from . import build as B
-from . import doctor, flow, initcmd, remote, ui
+from . import doctor, flow, initcmd, plan, remote, report, skill, ui
 from ._version import __version__
 from .config import ConfigError, Workdir
 
@@ -15,6 +15,7 @@ Turn a MacBook Air (2014) into a macOS + Ubuntu 24.04 dual-boot machine over SSH
 
   relaptop init mba          create a work directory (asks for the Mac's account, Wi-Fi, Ubuntu settings)
   relaptop doctor            what is ready, what is missing (PASS / TODO / WARN / FAIL)
+  relaptop plan              how to split the disk between macOS and Ubuntu
   relaptop access            log in once with the password: SSH key, passwordless sudo
   relaptop install           macOS setup, partitions, unattended Ubuntu installation, Ubuntu setup
   relaptop switch ubuntu     restart into the other system (also: macos, and `relaptop status`)
@@ -33,9 +34,20 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("init", help="create a work directory and answer a few questions")
     s.add_argument("path", help="directory to create, e.g. mba")
     s.add_argument("--force", action="store_true", help="overwrite an existing relaptop.toml")
+    s.add_argument("--no-skill", action="store_true", help="do not add the Claude Code skill (.claude/)")
+    s.add_argument("--no-check", action="store_true", help="do not connect to the Mac at the end")
 
     s = sub.add_parser("doctor", help="check the control machine and the Mac")
     s.add_argument("--json", action="store_true", help="machine-readable output")
+
+    s = sub.add_parser("plan", help="disk split between macOS and Ubuntu, from the disk size and macOS usage")
+    s.add_argument("--size", help="set [macos] size, e.g. 80g (checked against the disk)")
+    s.add_argument("--json", action="store_true", help="machine-readable options, changes nothing")
+
+    s = sub.add_parser("report", help="hardware summary without personal data, for a support request")
+    s.add_argument("--json", action="store_true", help="machine-readable output")
+
+    sub.add_parser("skill", help="add or refresh the Claude Code skill in the work directory (.claude/)")
 
     sub.add_parser("access", help="one password login: SSH key, passwordless sudo, no sleep")
 
@@ -69,7 +81,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-y", "--yes", action="store_true", help="no questions")
 
     s = sub.add_parser("sudo", help="passwordless sudo on the running system")
-    s.add_argument("action", choices=["status", "disable"])
+    s.add_argument("op", choices=["status", "disable"], metavar="{status,disable}")
 
     sub.add_parser("forget-password", help="remove the macOS password from secrets.env")
     return p
@@ -83,13 +95,21 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         if args.command == "init":
-            return initcmd.run(args.path, force=args.force)
+            return initcmd.run(args.path, force=args.force, with_skill=not args.no_skill, check=not args.no_check)
         wd = Workdir.find(args.dir)
         if args.command == "forget-password":
             return flow.forget_password(wd)
+        if args.command == "skill":
+            for path in skill.write(wd):
+                ui.ok(str(path))
+            return 0
         cfg = wd.load()
         if args.command == "doctor":
             return doctor.run(wd, cfg, as_json=args.json)
+        if args.command == "plan":
+            return plan.run(wd, cfg, size=args.size, as_json=args.json)
+        if args.command == "report":
+            return report.run(wd, cfg, as_json=args.json)
         if args.command == "access":
             flow.access(wd, cfg)
             return 0
@@ -121,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "reset-ubuntu":
             return flow.reset_ubuntu(wd, cfg, args.yes)
         if args.command == "sudo":
-            return flow.sudo(wd, cfg, args.action)
+            return flow.sudo(wd, cfg, args.op)
     except ConfigError as e:
         ui.fail(str(e))
         return 2

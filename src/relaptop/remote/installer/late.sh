@@ -22,12 +22,12 @@ apt-get "${APT[@]}" update
 DEBIAN_FRONTEND=noninteractive apt-get "${APT[@]}" install -y --no-install-recommends \
   broadcom-sta-dkms wpasupplicant avahi-daemon libnss-mdns
 
-# --- Wi-Fi driver (BCM4360 -> Broadcom wl), built for the installed kernel
+# --- Wi-Fi driver (BCM4360 / BCM4331 -> Broadcom wl), built for the installed kernel
 dkms status
 modinfo -k "$KVER" wl >/dev/null 2>&1 || dkms autoinstall -k "$KVER"
 modinfo -k "$KVER" wl | head -3
 cat > /etc/modprobe.d/relaptop-wl.conf <<'EOF'
-# BCM4360: use the Broadcom wl driver
+# Broadcom BCM4360 / BCM4331: use the wl driver
 blacklist b43
 blacklist b43legacy
 blacklist bcma
@@ -39,6 +39,23 @@ echo wl > /etc/modules-load.d/wl.conf
 update-initramfs -u -k "$KVER"
 
 # --- Network. No wired network: do not let boot wait for one.
+wifi_iface() {  # systemd's predictable name of the PCI Wi-Fi card (class 0x0280): 0000:03:00.0 -> wlp3s0
+  local d addr name
+  for d in /sys/bus/pci/devices/*; do
+    [[ "$(cat "$d/class" 2>/dev/null)" == 0x0280* ]] || continue
+    addr="${d##*/}"                                   # DDDD:BB:SS.F
+    name="wlp$((16#${addr:5:2}))s$((16#${addr:8:2}))"
+    [[ "${addr:11:1}" != 0 ]] && name+="f${addr:11:1}"
+    [[ "${addr:0:4}" != 0000 ]] && name="wlP$((16#${addr:0:4}))${name#wl}"
+    echo "$name"; return 0
+  done
+  return 1
+}
+if grep -q RELAPTOP_WIFI_IFACE "$M/60-wifi.yaml"; then
+  IFACE="$(wifi_iface)" || { echo "no PCI Wi-Fi card found"; exit 1; }
+  echo "Wi-Fi interface: $IFACE"
+  sed -i "s/RELAPTOP_WIFI_IFACE/$IFACE/" "$M/60-wifi.yaml"
+fi
 install -m 600 "$M/60-wifi.yaml" /etc/netplan/60-wifi.yaml
 mkdir -p /etc/systemd/system/systemd-networkd-wait-online.service.d
 cat > /etc/systemd/system/systemd-networkd-wait-online.service.d/relaptop.conf <<'EOF'

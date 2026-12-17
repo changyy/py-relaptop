@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.20261217.1234622
+
+- Model profiles (`machines.py`): verified (MacBook Air 2014), experimental (MacBook Pro 2012 / Early 2013, needs
+  `[hardware] allow_experimental = true`), not yet (MacBook Pro 2016, with the reasons). doctor shows each model's
+  known Linux issues as `INFO` lines and checks macOS against the model's last release. Wi-Fi chips by ID: BCM4360,
+  BCM4331, BCM43602.
+- `relaptop plan`: disk split options from the disk size and macOS usage (balanced / Ubuntu first / macOS first /
+  custom), `--size`, `--json`. `relaptop init` offers it at the end, after a read-only doctor run (`--no-check`).
+- `relaptop report`: hardware summary without personal data (Markdown or `--json`), for support requests.
+- `relaptop skill` and `relaptop init`: a Claude Code skill in `.claude/skills/relaptop/`, and deny rules in
+  `.claude/settings.json` for `secrets.env`, `keys/` and `build/installer/` (`--no-skill`).
+- `[hardware] wifi_iface = "auto"` (new default): the installer finds the Wi-Fi interface name in /sys.
+- doctor: macOS must keep 10 GB free after shrinking (was 5 GB).
+
 ## 1.20261217.1191213
 
 First release, for the MacBook Air 2014 (MacBookAir6,1 / MacBookAir6,2).

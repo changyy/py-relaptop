@@ -63,8 +63,34 @@ def test_all_good_fresh_mac():
     assert set(s.values()) == {"PASS"}
 
 
-def test_other_model_fails():
-    assert statuses({**GOOD, "model": "MacBookPro11,1"}, {})["model"] == "FAIL"
+def test_unknown_model_fails_with_report_hint():
+    checks = D.evaluate_mac(make_config(), {**GOOD, "model": "MacBookPro11,1"}, {})
+    model = next(c for c in checks if c.name == "model")
+    assert model.status == "FAIL" and "relaptop report" in model.hint
+
+
+def test_experimental_model_needs_opt_in():
+    mbp2012 = {**GOOD, "model": "MacBookPro9,2", "macos": "10.15.7", "wifi_device": "31430000"}
+    checks = D.evaluate_mac(make_config(), mbp2012, {})
+    assert next(c for c in checks if c.name == "model").status == "FAIL"
+    assert any(c.status == "INFO" and "BCM4331" in c.detail for c in checks)
+    s = {c.name: c.status for c in checks}
+    assert s["macOS"] == "PASS" and s["Wi-Fi chip"] == "PASS"
+    allowed = D.evaluate_mac(make_config(hardware__allow_experimental=True), mbp2012, {})
+    assert next(c for c in allowed if c.name == "model").status == "WARN"
+
+
+def test_planned_model_fails_with_blockers_even_when_allowed():
+    mbp2016 = {**GOOD, "model": "MacBookPro13,3", "macos": "12.7.6", "wifi_device": "ba430000"}
+    checks = D.evaluate_mac(make_config(hardware__allow_experimental=True), mbp2016, {})
+    model = next(c for c in checks if c.name == "model")
+    assert model.status == "FAIL" and "NVMe" in model.hint
+    assert any(c.status == "INFO" and "Touch Bar" in c.detail for c in checks)
+    assert next(c for c in checks if c.name == "Wi-Fi chip").status == "WARN"
+
+
+def test_exit_code_ignores_info():
+    assert D.exit_code([D.Check("g", "a", "PASS"), D.Check("g", "b", "INFO")]) == 0
 
 
 def test_nvram_protected_fails_with_recovery_hint():

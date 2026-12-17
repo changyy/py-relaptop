@@ -44,6 +44,7 @@ def test_init_interactive(tmp_path, monkeypatch, capsys):
         "Asia/Taipei",                    # time zone
         "y", "y", "y",                    # desktop, VNC, Chewing
         "22",                             # Node.js
+        "n",                              # check the Mac now
     ])
     secrets = iter(["macpw", "wifipw", "wifipw", ""])   # mac, wifi + again, ubuntu (= mac)
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
@@ -61,6 +62,8 @@ def test_init_interactive(tmp_path, monkeypatch, capsys):
     assert stat.S_IMODE(wd.secrets_path.stat().st_mode) == 0o600
     assert wd.key_path.is_file() and wd.key_path.with_suffix(".pub").is_file()
     assert "secrets.env" in (target / ".gitignore").read_text()
+    assert (target / ".claude/skills/relaptop/SKILL.md").is_file()
+    assert "Read(**/secrets.env)" in (target / ".claude/settings.json").read_text()
     out = capsys.readouterr().out
     assert "csrutil enable --without nvram" in out
     assert "macpw" not in out and "wifipw" not in out
@@ -72,3 +75,16 @@ def test_init_refuses_to_overwrite(tmp_path):
     Workdir(tmp_path).save(make_config())
     with pytest.raises(ConfigError, match="--force"):
         initcmd.run(str(tmp_path))
+
+
+def test_skill_command(tmp_path, capsys):
+    from test_config import make_config
+    Workdir(tmp_path).save(make_config())
+    assert cli.main(["-C", str(tmp_path), "skill"]) == 0
+    assert (tmp_path / ".claude/skills/relaptop/SKILL.md").is_file()
+
+
+def test_plan_size_is_validated():
+    from relaptop import plan
+    with pytest.raises(Exception, match="80g"):
+        plan.parse_size("eighty")

@@ -63,8 +63,9 @@ class Ubuntu:
 
 @dataclass
 class Hardware:
-    wifi_iface: str = "wlp3s0"  # BCM4360 with the wl driver on MacBook Air 2014
+    wifi_iface: str = "auto"    # Wi-Fi interface in Ubuntu; auto = found during installation (wlp3s0 on the MBA 2014)
     installer_size: str = "5g"  # FAT32 partition holding the Ubuntu installer
+    allow_experimental: bool = False  # install on models marked experimental (relaptop doctor shows the notes)
 
 
 @dataclass
@@ -92,6 +93,8 @@ class Config:
             raise ConfigError(f"[ubuntu] input_method must be 'none' or 'chewing', not {self.ubuntu.input_method!r}")
         if self.ubuntu.node and not self.ubuntu.node.isdigit():
             raise ConfigError(f"[ubuntu] node must be a major version such as \"22\", or empty")
+        if self.hardware.wifi_iface != "auto" and not re.fullmatch(r"wl[A-Za-z0-9]{1,13}", self.hardware.wifi_iface):
+            raise ConfigError(f"[hardware] wifi_iface must be 'auto' or a name like wlp3s0, not {self.hardware.wifi_iface!r}")
         for k, v in (("[macos] size", self.macos.size), ("[hardware] installer_size", self.hardware.installer_size)):
             if not re.fullmatch(r"\d+g", v):
                 raise ConfigError(f"{k} must look like 40g, not {v!r}")
@@ -140,7 +143,7 @@ SECTION_COMMENTS = {
     "target": "How to reach the Mac the first time (macOS). After `relaptop macos` it is also <macos.hostname>.local",
     "macos": "macOS (kept as the backup system)",
     "ubuntu": "Ubuntu (installed next to macOS, boots by default)",
-    "hardware": "MacBook Air 2014 specifics; change only if you know why",
+    "hardware": "Model specifics; change only if you know why",
 }
 
 

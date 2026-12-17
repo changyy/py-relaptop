@@ -6,4 +6,4 @@ starting with 0). Consumed by the CLI (``--version``) and by the build backend (
 ``[tool.hatch.version]``).
 """
 
-__version__ = "1.20261217.1191213"
+__version__ = "1.20261217.1234622"

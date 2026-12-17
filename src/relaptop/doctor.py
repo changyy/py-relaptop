@@ -8,14 +8,14 @@ import shutil
 import subprocess
 from dataclasses import asdict, dataclass
 
+from . import machines as M
 from . import remote as R
 from .config import Config, Workdir
+from .plan import MIN_FREE_GB
 from .ui import color
 
-SUPPORTED_MODELS = {"MacBookAir6,1": "MacBook Air 11-inch (2013/2014)",
-                    "MacBookAir6,2": "MacBook Air 13-inch (2013/2014)"}
-BCM4360 = "a0430000"            # ioreg device-id 0x43a0, little-endian
 GB = 1000 ** 3
+REPORT_HINT = "run `relaptop report` and open an issue with it: https://github.com/changyy/py-relaptop/issues"
 
 NVRAM_HINT = ("At the Mac: shut down, hold Cmd+R while powering on (Recovery), open Utilities > Terminal, run\n"
               "      csrutil enable --without nvram\n"
@@ -28,7 +28,7 @@ REMOTE_LOGIN_HINT = ("At the Mac: System Preferences > Sharing > Remote Login (o
 class Check:
     group: str
     name: str
-    status: str            # PASS TODO WARN FAIL SKIP
+    status: str            # PASS TODO WARN FAIL SKIP INFO (INFO: a known issue, does not change the result)
     detail: str = ""
     hint: str = ""
 
@@ -84,20 +84,38 @@ def container_bytes(rootinfo: str, label: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def model_checks(cfg: Config, kv: dict[str, str]) -> list[Check]:
+    """Model and macOS version against machines.MACHINES, with the model's known issues as INFO lines."""
+    g = "Mac"
+    model = kv.get("model", "")
+    m = M.lookup(model)
+    if m is None:
+        return [Check(g, "model", "FAIL", f"{model or 'unknown'}: not a model relaptop knows", REPORT_HINT)]
+    label = f"{model}, {m.name}"
+    if m.status == M.VERIFIED:
+        out = [Check(g, "model", "PASS", label)]
+    elif m.status == M.EXPERIMENTAL and cfg.hardware.allow_experimental:
+        out = [Check(g, "model", "WARN", f"{label}: experimental (allowed in relaptop.toml)",
+                     "untested: watch the first installation; `relaptop log` shows what the installer did")]
+    elif m.status == M.EXPERIMENTAL:
+        out = [Check(g, "model", "FAIL", f"{label}: experimental, untested",
+                     "read the notes below; to try it anyway set allow_experimental = true in [hardware]")]
+    else:
+        out = [Check(g, "model", "FAIL", f"{label}: not supported yet", "; ".join(m.blockers))]
+    out += [Check(g, "known issue", "INFO", n) for n in m.notes]
+    ver = kv.get("macos", "")
+    if ver and M.macos_major(ver) == m.macos:
+        out.append(Check(g, "macOS", "PASS", ver))
+    else:
+        out.append(Check(g, "macOS", "WARN", ver or "unknown",
+                         f"relaptop expects macOS {m.macos}, the last release for this model"))
+    return out
+
+
 def evaluate_mac(cfg: Config, kv: dict[str, str], blocks: dict[str, str]) -> list[Check]:
     g = "Mac"
     out: list[Check] = []
-    model = kv.get("model", "")
-    if model in SUPPORTED_MODELS:
-        out.append(Check(g, "model", "PASS", f"{model} ({SUPPORTED_MODELS[model]})"))
-    else:
-        out.append(Check(g, "model", "FAIL", model or "unknown",
-                         "relaptop supports only the MacBook Air 2014 (MacBookAir6,1 / MacBookAir6,2)"))
-    ver = kv.get("macos", "")
-    if ver.startswith("11."):
-        out.append(Check(g, "macOS", "PASS", ver))
-    else:
-        out.append(Check(g, "macOS", "WARN", ver or "unknown", "tested with macOS 11 Big Sur (the last release for this Mac)"))
+    out += model_checks(cfg, kv)
     if kv.get("admin") == "yes":
         out.append(Check(g, "administrator", "PASS", kv.get("user", "")))
     else:
@@ -111,10 +129,15 @@ def evaluate_mac(cfg: Config, kv: dict[str, str], blocks: dict[str, str]) -> lis
     else:
         out.append(Check(g, "NVRAM writable", "FAIL", "SIP protects NVRAM", NVRAM_HINT))
     dev = kv.get("wifi_device", "")
-    if dev == BCM4360:
-        out.append(Check(g, "Wi-Fi chip", "PASS", "Broadcom BCM4360"))
+    chip = M.WIFI_CHIPS.get(dev)
+    if chip and chip.driver == "wl":
+        out.append(Check(g, "Wi-Fi chip", "PASS", f"{chip.name} (wl driver)"))
+    elif chip:
+        out.append(Check(g, "Wi-Fi chip", "WARN", f"{chip.name} ({chip.driver} driver)",
+                         "relaptop installs only the Broadcom wl driver"))
     else:
-        out.append(Check(g, "Wi-Fi chip", "WARN", f"device-id {dev or 'unknown'}", "expected a BCM4360 (driver: broadcom-sta)"))
+        out.append(Check(g, "Wi-Fi chip", "WARN", f"device-id {M.le_hex_to_id(dev)}",
+                         "unknown chip: relaptop installs only the Broadcom wl driver (BCM4360 / BCM4331)"))
     power = kv.get("power", "")
     if power == "AC Power":
         out.append(Check(g, "power", "PASS", f"AC power, battery {kv.get('battery', '?')}"))
@@ -146,12 +169,13 @@ def disk_check(cfg: Config, kv: dict[str, str], blocks: dict[str, str]) -> Check
         if total is None or free is None:
             return Check("Disk", "layout", "WARN", "EFI + APFS; could not read the APFS usage")
         used = total - free
-        if used + 5 * GB > want:
+        if used + MIN_FREE_GB * GB > want:
             return Check("Disk", "layout", "FAIL", f"macOS uses {used / GB:.0f} GB",
-                         f"[macos] size = {cfg.macos.size} leaves under 5 GB free; delete files or raise the size")
+                         f"[macos] size = {cfg.macos.size} leaves under {MIN_FREE_GB} GB free; "
+                         "relaptop plan suggests a size (or delete files)")
         return Check("Disk", "layout", "TODO",
                      f"EFI + APFS {total / GB:.0f} GB, macOS uses {used / GB:.0f} GB; will shrink to {cfg.macos.size}",
-                     "relaptop install partitions it")
+                     "relaptop install partitions it; relaptop plan changes the split")
     if len(parts) >= 3 and types[:2] == ["EFI", "Apple_APFS"] and ("RELAPTOP" in text or "UBUNTUINST" in text):
         if len(parts) == 3:
             return Check("Disk", "layout", "PASS", "EFI + APFS + RELAPTOP, free space for Ubuntu")
@@ -193,14 +217,24 @@ def local_checks(wd: Workdir, cfg: Config) -> list[Check]:
     return out
 
 
-def remote_checks(wd: Workdir, cfg: Config) -> list[Check]:
+@dataclass
+class Probe:
+    """What doctor found out about the Mac: connection checks, and the probe.sh output if macOS answered."""
+    checks: list[Check]
+    kv: dict[str, str] | None = None
+    blocks: dict[str, str] | None = None
+    running: str = ""              # macos | ubuntu | "" (not reached)
+
+
+def probe_mac(wd: Workdir, cfg: Config) -> Probe:
+    """Reach macOS with the key, or with MAC_PASSWORD before `relaptop access`, and run probe.sh (read-only)."""
     g = "Connection"
     out: list[Check] = []
     running = R.detect(wd, cfg)
     if running and running.os_name == "ubuntu":
         out.append(Check(g, "running", "PASS", f"Ubuntu at {running.host}",
                          "macOS checks skipped; `relaptop verify` checks Ubuntu, `relaptop switch macos` goes back"))
-        return out
+        return Probe(out, running="ubuntu")
     password = None
     if running:
         mac = running
@@ -209,19 +243,19 @@ def remote_checks(wd: Workdir, cfg: Config) -> list[Check]:
         reachable = [h for h in cfg.mac_hosts if R.port_open(h)]
         if not reachable:
             out.append(Check(g, "Remote Login", "FAIL", f"no SSH at {', '.join(cfg.mac_hosts)}", REMOTE_LOGIN_HINT))
-            return out
+            return Probe(out)
         mac = R.mac(wd, cfg, reachable[0])
         out.append(Check(g, "Remote Login", "PASS", f"{reachable[0]}:22 open"))
         password = wd.secrets().get("MAC_PASSWORD") or None
         if not password:
             out.append(Check(g, "SSH key login", "TODO", "key not installed, no MAC_PASSWORD to check with",
                              "run: relaptop access"))
-            return out
+            return Probe(out)
         try:
             mac.run("true", password=password, capture=True)
         except R.RemoteError:
             out.append(Check(g, "password login", "FAIL", mac.dest, "wrong account or password in relaptop.toml / secrets.env"))
-            return out
+            return Probe(out)
         out.append(Check(g, "password login", "PASS", mac.dest))
         out.append(Check(g, "SSH key login", "TODO", "not set up yet", "run: relaptop access"))
     try:
@@ -230,19 +264,26 @@ def remote_checks(wd: Workdir, cfg: Config) -> list[Check]:
                        password=password).stdout.decode(errors="replace")
     except R.RemoteError as e:
         out.append(Check(g, "probe", "FAIL", str(e)))
-        return out
+        return Probe(out)
     kv, blocks = parse_probe(text)
-    return out + evaluate_mac(cfg, kv, blocks)
+    return Probe(out, kv, blocks, "macos")
 
 
-def run(wd: Workdir, cfg: Config, as_json: bool = False) -> int:
-    checks = local_checks(wd, cfg) + remote_checks(wd, cfg)
+def collect(wd: Workdir, cfg: Config) -> tuple[list[Check], Probe]:
+    p = probe_mac(wd, cfg)
+    checks = local_checks(wd, cfg) + p.checks
+    if p.kv is not None:
+        checks += evaluate_mac(cfg, p.kv, p.blocks or {})
+    return checks, p
+
+
+def exit_code(checks: list[Check]) -> int:
     statuses = {c.status for c in checks}
-    code = 1 if "FAIL" in statuses else 3 if "TODO" in statuses else 0
-    if as_json:
-        from ._version import __version__
-        print(json.dumps({"version": __version__, "exit": code, "checks": [asdict(c) for c in checks]}, indent=2))
-        return code
+    return 1 if "FAIL" in statuses else 3 if "TODO" in statuses else 0
+
+
+def show(checks: list[Check]) -> int:
+    code = exit_code(checks)
     group = None
     for c in checks:
         if c.group != group:
@@ -254,3 +295,14 @@ def run(wd: Workdir, cfg: Config, as_json: bool = False) -> int:
     summary = {0: "ready", 3: "ready after the TODO steps", 1: "not ready: fix the FAIL items"}[code]
     print(f"\n{summary}")
     return code
+
+
+def run(wd: Workdir, cfg: Config, as_json: bool = False) -> int:
+    checks, p = collect(wd, cfg)
+    code = exit_code(checks)
+    if as_json:
+        from ._version import __version__
+        print(json.dumps({"version": __version__, "exit": code, "running": p.running,
+                          "checks": [asdict(c) for c in checks]}, indent=2))
+        return code
+    return show(checks)

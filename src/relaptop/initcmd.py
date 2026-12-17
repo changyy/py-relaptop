@@ -8,7 +8,7 @@ import string
 import subprocess
 from pathlib import Path
 
-from . import ui
+from . import skill, ui
 from .config import (CONFIG_FILE, GITIGNORE, HOSTNAME_RE, USERNAME_RE, Config, ConfigError, Workdir)
 
 PREREQUISITES = """\
@@ -53,12 +53,26 @@ def _timezone(v: str) -> str | None:
     return None
 
 
-def run(path: str, force: bool = False) -> int:
+def check_now(wd: Workdir, cfg: Config) -> None:
+    """doctor, then the disk split if the disk still has its original layout."""
+    from . import doctor, plan
+    checks, p = doctor.collect(wd, cfg)
+    doctor.show(checks)
+    if p.kv is None:
+        print("\nCould not look at the Mac yet; run `relaptop doctor` once Remote Login is on.")
+        return
+    disk = plan.disk_from_probe(p.kv, p.blocks or {})
+    if disk.state == "fresh":
+        print("\nHow should the disk be split? (relaptop plan asks again later)")
+        plan.choose(wd, cfg, disk)
+
+
+def run(path: str, force: bool = False, with_skill: bool = True, check: bool = True) -> int:
     wd = Workdir(Path(path))
     if (wd.path / CONFIG_FILE).exists() and not force:
         raise ConfigError(f"{wd.path / CONFIG_FILE} exists (use --force to overwrite)")
     print(f"relaptop work directory: {wd.path}\n")
-    print("relaptop supports only the MacBook Air 2014 (MacBookAir6,1 / MacBookAir6,2).\n")
+    print("Verified: MacBook Air 2014 (MacBookAir6,1 / 6,2). `relaptop doctor` tells what it thinks of other models.\n")
     cfg = Config()
 
     print("The Mac, as it is now (macOS)")
@@ -109,7 +123,12 @@ def run(path: str, force: bool = False) -> int:
     ui.ok(f"{wd.config_path}")
     ui.ok(f"{wd.secrets_path} (mode 600; passwords{', VNC password generated' if cfg.ubuntu.vnc else ''})")
     ui.ok(f"{wd.key_path} (SSH key for this Mac only)")
+    if with_skill:
+        skill.write(wd)
+        ui.ok(f"{wd.path / skill.SKILL_PATH} (Claude Code skill; secrets.env and keys/ are denied to it)")
     print(f"\n{PREREQUISITES}")
+    if check and ui.ask_yes("Check the Mac now (read-only: model, Wi-Fi, disk)?", True):
+        check_now(wd, cfg)
     print(f"Next:\n  cd {path}\n  relaptop doctor      # what is ready, what is missing\n"
           f"  relaptop access      # log in once with the password\n  relaptop install     # everything else")
     return 0
